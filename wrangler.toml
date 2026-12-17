@@ -1,0 +1,7 @@
+name = "sand"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "PLATZ"
+id = "HIER_KV_ID_EINTRAGEN"
