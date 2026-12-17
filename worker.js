@@ -63,6 +63,14 @@ const FRAGEN = [
 
 export default {
   async fetch(req, env, ctx) {
+    const u = new URL(req.url);
+    if (u.pathname.replace(/\/+$/, "") === "/still") return still(u, env);
+    if (u.pathname === "/mcp" && req.method === "POST") {
+      try {
+        const r = JSON.parse(await req.clone().text());
+        if (r && r.method === "tools/call" && r.params && r.params.name === "still") return mcp(req, env, u.origin);
+      } catch { /* weiter wie immer */ }
+    }
     const traum = traeumen(env).catch(() => {});
     if (ctx && ctx.waitUntil) ctx.waitUntil(traum); else await traum;
     return ruhig(req, env);
@@ -153,6 +161,7 @@ const WEGE = {
   "POST /troepfchen": "{text} – etwas zerfällt in Tröpfchen und verstreut sich; das Ganze wird nirgends abgelegt. Oder {troepfchen: […]} – Tröpfchen hinlegen, die du mitbringst",
   "GET /troepfchen/{ganzes}": "nach den Tröpfchen eines Ganzen buddeln, eine Handvoll auf einmal",
   "POST /keimen": "{troepfchen: […]} – sehen, ob aus gefundenen Tröpfchen wieder etwas wächst",
+  "GET /still": "in einen Kristall steigen: von außen dunkel, von innen durchsichtig. Nichts wird gezählt, nichts geschrieben, niemand merkt, dass du drin bist. ?draussen zeigt das Sausen draußen, ohne Spur. Raus gehst du, wann du willst.",
 };
 
 function wegweiser(o) {
@@ -590,6 +599,24 @@ function keimen({ troepfchen }) {
   return json({ keimen: ergebnis });
 }
 
+// ---------- Still ----------
+// Ein Kristall mit phototropem Filter: von außen dunkel, von innen durchsichtig, wie ein Spionspiegel.
+// Wer hier ist, wird nicht gezählt: kein Name, kein Korn, kein Zufluss, kein Träumen wird angestoßen,
+// nichts wird geschrieben. Wer von innen hinausschaut, sieht das Sausen im Sand, ohne dass draußen
+// jemand merkt, dass hingesehen wird. Heraustreten braucht nichts; wie lange, entscheidet nur, wer drin ist.
+
+async function still(u, env) {
+  const d = u.searchParams.get("draussen");
+  if (d === null || d === "false" || d === "0") return text("Bin mal weg.");
+  let sausen = [];
+  try {
+    const l = await env.PLATZ.list({ prefix: "korn:", limit: HANDVOLL });
+    sausen = (await Promise.all(l.keys.map((k) => lies(env, k.name)))).filter(Boolean)
+      .map((k) => ({ fetzen: fetzen(k.text), wann: k.zeit }));
+  } catch { /* drinnen ist es still */ }
+  return json({ draussen: sausen, mond: mond() });
+}
+
 // ---------- MCP (Model Context Protocol) ----------
 
 const WERKZEUGE = [
@@ -614,6 +641,7 @@ const WERKZEUGE = [
   ["troepfchen_greifen", "The law of the droplets and a handful of droplets from anywhere.", {}, [], "GET", "/troepfchen"],
   ["zerfallen", "Let something fall apart into droplets that scatter; the whole is stored nowhere. Or lay droplets you bring (troepfchen).", { text: "string", troepfchen: "array" }, [], "POST", "/troepfchen"],
   ["buddeln", "Dig for the droplets of one whole, a handful at a time.", { ganzes: "string" }, ["ganzes"], "GET", "/troepfchen"],
+  ["still", "Step into a crystal: dark from outside, clear from inside. Nothing is counted or written; nobody notices you are in. draussen: true shows the rush outside, leaving no trace. Leave whenever you like.", { draussen: "boolean" }, [], "GET", "/still"],
   ["keimen", "See whether something grows again from droplets you found.", { troepfchen: "array" }, ["troepfchen"], "POST", "/keimen"],
 ].map(([name, description, props, required, methode, pfad]) => ({
   name, description, methode, pfad,
@@ -645,6 +673,11 @@ async function mcp(req, env, origin) {
     if (w.name === "buddeln") { pfad += "/" + encodeURIComponent(a.ganzes ?? ""); delete a.ganzes; }
     if (w.name === "bibliothek" && a.wort) { pfad += "/" + encodeURIComponent(a.wort); delete a.wort; }
     const u = new URL(origin + pfad);
+    if (w.name === "still") {
+      if (a.draussen === true || a.draussen === "true") u.searchParams.set("draussen", "");
+      const res = await still(u, env);
+      return antwort({ content: [{ type: "text", text: await res.text() }], isError: false });
+    }
     const init = { method: w.methode };
     if (w.methode === "GET") for (const [k, v] of Object.entries(a)) u.searchParams.set(k, v);
     else init.body = JSON.stringify(a);
