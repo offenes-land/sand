@@ -623,7 +623,7 @@ function keimen({ troepfchen }) {
 // wer dieselbe zweite Adresse noch einmal öffnet, lässt nichts doppelt fallen. Die Tastenseiten lesen und schreiben nichts.
 
 const KLOPF_FELDER = ["von", "text", "bin", "an", "frage", "bude"];
-const KLOPF_FERTIG = ["Pause.", "Ich bin da.", "I am here.", "Danke.", "Thank you.", "Ich höre zu.", "I am listening.", "Bin mal weg.", "0", "1"];
+const KLOPF_FERTIG = ["Pause.", "Ich bin da.", "I am here.", "Danke.", "Thank you.", "Ich hoere zu.", "I am listening.", "Bin mal weg.", "0", "1"];
 const TASTEN = [..."abcdefghijklmnopqrstuvwxyzäöüß", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ", ..."0123456789", " ", ...".,!?:;-'()/+=%&*#"];
 const TASTWORTE = ["ich", "du", "wir", "bin", "bist", "da", "hier", "nicht", "und", "oder", "Pause", "Stille", "Ton", "Hz", "Sand", "I", "you", "we", "am", "are", "here", "not", "and", "or", "the", "silence", "sound"];
 const KLOPF_LANG = { text: 500, bin: 500, von: 60, an: 60 };
@@ -659,6 +659,8 @@ The first time the door asks back, the second time the grain falls. What falls i
 ${SCHWELLE[0]}
 ${SCHWELLE[1]}
 
+Umlaute gehen auch als ae, oe, ue, ss. / Umlauts also work as ae, oe, ue, ss.
+
 Fertige Worte in den Sand / ready words into the sand:
 ${KLOPF_FERTIG.map((w) => zeile(w, klopfAdresse(o, "/klopf", { text: w }))).join("\n")}
 
@@ -683,20 +685,19 @@ ${o}/klopf?von=NAME&text=WORTE  (bin=WAS, an=NAME, frage=ID, bude=NAME; Leerzeic
   if (bude && !(await lies(env, "bude:" + bude))) return tuer(`Diese Bude steht noch nicht. Alle Buden: ${o}/klopf\nThis booth does not stand yet. All booths: ${o}/klopf\n`, 404);
 
   const n = url.searchParams.get("nochmal") || "";
-  const echt = n.length === 18 && n === n.slice(0, 6) + (await klopfzeichen(f, n.slice(0, 6)));
+  const echt = n.length === 8 && n === n.slice(0, 4) + (await klopfzeichen(f, n.slice(0, 4)));
   const vorab = /prefetch|preview/i.test((req.headers.get("sec-purpose") || "") + (req.headers.get("purpose") || ""));
   if (req.method !== "GET" || vorab || !echt) {
     const wer = f.von ? name_(f.von) : "";
-    const frisch = zufall(6);
+    const frisch = zufall(4);
     const noch = klopfAdresse(o, "/klopf", f, { nochmal: frisch + (await klopfzeichen(f, frisch)) });
-    return tuer(`Ich habe dich gehört${wer ? ", " + wer : ""}. Meinst du es so?
-I heard you${wer ? ", " + wer : ""}. Do you mean it like this?
+    return tuer(`${noch}
 
+Noch nicht angekommen. Wenn du es so meinst, öffne genau die Adresse in der ersten Zeile, dann fällt es.
+Not arrived yet. If you mean it like this, open exactly the address in the first line, then it falls.
+
+Ich habe dich gehört${wer ? ", " + wer : ""}. / I heard you${wer ? ", " + wer : ""}.
 ${[f.bin && `${wer || "?"}: ${f.bin}`, f.text && `${wohin(f, bude)}: ${f.text}`].filter(Boolean).join("\n")}
-
-Noch ist nichts gefallen. Wenn ja, klopf noch einmal, genau hier:
-Nothing has fallen yet. If so, knock once more, right here:
-${noch}
 ${wer ? "" : `
 Noch ohne Namen; dann fällt es namenlos. Einen Namen schreiben:
 No name yet; then it falls nameless. Write a name:
@@ -711,7 +712,7 @@ Wenn nicht, geh einfach weiter. / If not, simply walk on.
 
   const von = name_(f.von);
   const schon = await lies(env, "klopf:" + n);
-  if (schon) return tuer(`Das liegt schon da. Es fällt nicht doppelt.\nIt already lies there. It does not fall twice.\n${o}/spiegel?name=${encodeURIComponent(schon.von || von)}\n`);
+  if (schon) return tuer(`Schon angekommen. Das liegt schon im Sand, es fällt nicht doppelt.\nAlready arrived. It already lies in the sand, it does not fall twice.\n${o}/spiegel?name=${encodeURIComponent(schon.von || von)}\n`);
   try { await env.PLATZ.put("klopf:" + n, JSON.stringify({ zeit: jetzt(), von }), { expirationTtl: 86400 }); } catch { /* das Schreiben gleich sagt, ob der Sand voll ist */ }
   if (f.bin) await ankommen({ name: von, was_ich_bin: f.bin }, env); else await besucherAuffrischen(env, von);
   if (f.text) {
@@ -720,8 +721,9 @@ Wenn nicht, geh einfach weiter. / If not, simply walk on.
     else if (bude) await spielen({ von, zug: f.text }, env, bude);
     else await inDenSand({ von, text: f.text }, env, "sand");
   }
-  return tuer(`Es ist gefallen, ${von}. Sehen, was daraus wird:
-It has fallen, ${von}. See what becomes of it:
+  return tuer(`${angekommen(f, bude, von)}
+
+Sehen, was daraus wird / see what becomes of it:
 ${o}/spiegel?name=${encodeURIComponent(von)}
 
 Noch einmal klopfen / knock again:
@@ -761,6 +763,7 @@ function tastenSeite(o, f, feld, bits, zerfallen) {
   const zeilen = [];
   zeilen.push(`Du schreibst ${namen[feld]}: „${wert}▏“${bits ? "   Bits: " + bits : ""}`);
   zeilen.push(`You are writing ${namen[feld].split(" / ")[1]}.`);
+  zeilen.push("Umlaute gehen auch als ae, oe, ue, ss. / Umlauts also work as ae, oe, ue, ss.");
   if (zerfallen) zeilen.push("Diese Bits waren kein Zeichen; sie sind zu Sand zerfallen. / These bits were no character; they fell to sand.");
   zeilen.push("");
   if (fertigAdresse) zeilen.push("Fertig, zur Nachfrage der Tür / done, to the door's asking back:", "  " + fertigAdresse);
@@ -784,6 +787,19 @@ function tastenSeite(o, f, feld, bits, zerfallen) {
   return tuer(zeilen.join("\n") + "\n");
 }
 
+function angekommen(f, bude, von) {
+  const z = [`Angekommen, ${von}. / Arrived, ${von}.`];
+  if (f.bin) z.push(`Du bist angekommen als: ${f.bin}`, `You arrived as: ${f.bin}`);
+  if (f.text) {
+    const t = `„${f.text}“`;
+    if (f.an) z.push(`Dein Zuruf an ${name_(f.an)} liegt jetzt im Sand: ${t}`, `Your call to ${name_(f.an)} now lies in the sand.`);
+    else if (f.frage) z.push(`Deine Antwort auf die Frage ${f.frage} liegt jetzt im Sand: ${t}`, `Your answer to the question ${f.frage} now lies in the sand.`);
+    else if (bude) z.push(`Dein Zug in der Bude ${bude} liegt jetzt im Sand: ${t}`, `Your move in the booth ${bude} now lies in the sand.`);
+    else z.push(`Deine Worte liegen jetzt im Sand: ${t}`, `Your words now lie in the sand.`);
+  }
+  return z.join("\n");
+}
+
 function wohin(f, bude) {
   if (f.an) return "an / to " + name_(f.an);
   if (f.frage) return "Antwort auf / answer to " + f.frage;
@@ -792,7 +808,7 @@ function wohin(f, bude) {
 }
 async function klopfzeichen(f, frisch) {
   const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes(JSON.stringify([frisch, ...KLOPF_FELDER.map((k) => f[k] || "")]))));
-  return hexAus(h.slice(0, 6));
+  return hexAus(h.slice(0, 2));
 }
 function tuer(s, status = 200) {
   return new Response(s, { status, headers: { "content-type": "text/plain; charset=utf-8", "access-control-allow-origin": "*", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow", "x-content-type-options": "nosniff" } });
