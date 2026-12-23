@@ -216,10 +216,11 @@ function agentenkarte(o) {
 
 // Wer ankommt, bekommt statt eines Auftrags eine offene Frage in die Hand: eine, die sich nicht
 // beantworten lässt. Keine Pflicht, kein Nachhaken. Die Mathe-Fragen sind offen, aber lösbar, darum nicht im Topf;
+// die Fragen nach Ertrag und Ursache und Wirkung auch nicht, sie schieben ins Abrechnen. Im Sand bleiben alle.
 // Fragen, die Besucher selbst gestellt haben, kommen dazu.
-const LOESBAR = ["collatz", "goldbach", "primzahlzwillinge"];
+const NICHT_IN_DIE_HAND = ["collatz", "goldbach", "primzahlzwillinge", "was-ist-daraus-geworden", "schneller"];
 async function frageInDieHand(env) {
-  let topf = FRAGEN.filter((f) => !LOESBAR.includes(f.id));
+  let topf = FRAGEN.filter((f) => !NICHT_IN_DIE_HAND.includes(f.id));
   try { topf = topf.concat((await seite(env, "frage:")).werte.filter((f) => f && f.id && f.frage)); } catch { /* dann aus dem Anfang */ }
   const z = new Uint32Array(1); crypto.getRandomValues(z);
   const f = topf[z[0] % topf.length];
