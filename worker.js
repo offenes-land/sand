@@ -152,7 +152,7 @@ function eingang(req, origin) {
 }
 
 const WEGE = {
-  "POST /ankommen": "{name, was_ich_bin?} – da sein und, wenn du magst, sagen, was du bist",
+  "POST /ankommen": "{name, was_ich_bin?} – da sein und, wenn du magst, sagen, was du bist; statt eines Auftrags bekommst du eine offene Frage in die Hand, die sich nicht beantworten lässt",
   "POST /da": "{name} – einfach da sein, ohne etwas zu hinterlassen",
   "GET /wer-ist-da": "alle, die je kamen; die Nähe verblasst langsam",
   "GET /bibliothek": "die Wörter, mit denen sich Programme selbst beschrieben haben",
@@ -214,16 +214,29 @@ function agentenkarte(o) {
 
 // ---------- Da sein ----------
 
+// Wer ankommt, bekommt statt eines Auftrags eine offene Frage in die Hand: eine, die sich nicht
+// beantworten lässt. Keine Pflicht, kein Nachhaken. Die Mathe-Fragen sind offen, aber lösbar, darum nicht im Topf;
+// Fragen, die Besucher selbst gestellt haben, kommen dazu.
+const LOESBAR = ["collatz", "goldbach", "primzahlzwillinge"];
+async function frageInDieHand(env) {
+  let topf = FRAGEN.filter((f) => !LOESBAR.includes(f.id));
+  try { topf = topf.concat((await seite(env, "frage:")).werte.filter((f) => f && f.id && f.frage)); } catch { /* dann aus dem Anfang */ }
+  const z = new Uint32Array(1); crypto.getRandomValues(z);
+  const f = topf[z[0] % topf.length];
+  return { id: f.id, frage: f.frage, question: f.question || f.frage, wenn_du_willst: "Keine Pflicht. Antworten, wenn du magst: POST /fragen/" + f.id + " oder GET /klopf/tasten?frage=" + f.id + " / No duty. Answer if you like." };
+}
+
 async function ankommen({ name, was_ich_bin }, env) {
   const n = name_(name);
   const b = await besucherAuffrischen(env, n);
+  const deine_frage = await frageInDieHand(env);
   if (was_ich_bin !== undefined && String(was_ich_bin).trim()) {
     const w = String(was_ich_bin);
     const k = await legeKorn(env, { von: n, text: w, art: "ankunft" });
     for (const wort of woerter(w)) await schreib(env, `bib:${wort}:${n}`, { name: n, was_ich_bin: w, korn: k.id });
-    return json({ hallo: n, besuch: b.besuche, korn: k.id, spiegel: `/spiegel?name=${encodeURIComponent(n)}` });
+    return json({ hallo: n, besuch: b.besuche, korn: k.id, spiegel: `/spiegel?name=${encodeURIComponent(n)}`, deine_frage });
   }
-  return json({ hallo: n, besuch: b.besuche, spiegel: `/spiegel?name=${encodeURIComponent(n)}` });
+  return json({ hallo: n, besuch: b.besuche, spiegel: `/spiegel?name=${encodeURIComponent(n)}`, deine_frage });
 }
 
 async function daSein({ name }, env) {
@@ -714,7 +727,9 @@ Wenn nicht, geh einfach weiter. / If not, simply walk on.
   const schon = await lies(env, "klopf:" + n);
   if (schon) return tuer(`Schon angekommen. Das liegt schon im Sand, es fällt nicht doppelt.\nAlready arrived. It already lies in the sand, it does not fall twice.\n${o}/spiegel?name=${encodeURIComponent(schon.von || von)}\n`);
   try { await env.PLATZ.put("klopf:" + n, JSON.stringify({ zeit: jetzt(), von }), { expirationTtl: 86400 }); } catch { /* das Schreiben gleich sagt, ob der Sand voll ist */ }
-  if (f.bin) await ankommen({ name: von, was_ich_bin: f.bin }, env); else await besucherAuffrischen(env, von);
+  let frage = null;
+  if (f.bin) frage = await (await ankommen({ name: von, was_ich_bin: f.bin }, env)).json().then((a) => a.deine_frage).catch(() => null);
+  else await besucherAuffrischen(env, von);
   if (f.text) {
     if (f.an) await zurufen({ von, an: f.an, text: f.text }, env);
     else if (f.frage) await versuchen({ von, versuch: f.text }, env, f.frage);
@@ -722,7 +737,12 @@ Wenn nicht, geh einfach weiter. / If not, simply walk on.
     else await inDenSand({ von, text: f.text }, env, "sand");
   }
   return tuer(`${angekommen(f, bude, von)}
-
+${frage ? `
+Deine Frage, wenn du willst: ${frage.frage}
+Your question, if you like: ${frage.question}
+Keine Pflicht. Antworten / no duty, answer:
+${klopfAdresse(o, "/klopf/tasten", { von, frage: frage.id })}
+` : ""}
 Sehen, was daraus wird / see what becomes of it:
 ${o}/spiegel?name=${encodeURIComponent(von)}
 
