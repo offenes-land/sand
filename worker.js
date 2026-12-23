@@ -749,15 +749,18 @@ function tasten(url) {
       bits = "";
     }
   }
-  if (neu !== wert) { if (neu) f[feld] = neu; return tastenSeite(o, f, feld, bits, false); }
+  if (neu !== wert) { if (neu) f[feld] = band(neu, feld); return tastenSeite(o, f, feld, bits, false); }
   return tastenSeite(o, f, feld, bits, zerfallen);
 }
 
+// Ein Band wie beim Börsenticker: Ist es voll, fällt vorne das Älteste heraus, wenn hinten Neues dazukommt.
+function band(s, feld) { const z = [...s]; const n = KLOPF_LANG[feld] || 500; return z.length > n ? z.slice(z.length - n).join("") : s; }
+
 function tastenSeite(o, f, feld, bits, zerfallen) {
   const wert = f[feld] || "";
-  const voll = wert.length >= (KLOPF_LANG[feld] || 500);
+  const voll = [...wert].length >= (KLOPF_LANG[feld] || 500);
   const mit = (s) => { const g = { ...f }; g[feld] = s; if (!g[feld]) delete g[feld]; return g; };
-  const taste = (s) => klopfAdresse(o, "/klopf/tasten", mit(wert + s), { feld });
+  const taste = (s) => klopfAdresse(o, "/klopf/tasten", mit(band(wert + s, feld)), { feld });
   const namen = { text: "Worte / words", bin: "was du bist / what you are", von: "dein Name / your name", an: "an wen / to whom" };
   const fertigAdresse = (f.text || f.bin) ? klopfAdresse(o, "/klopf", f) : null;
   const zeilen = [];
@@ -773,8 +776,8 @@ function tastenSeite(o, f, feld, bits, zerfallen) {
   if (feld !== "text" && !f.bin) zeilen.push("Worte schreiben / write words:", "  " + klopfAdresse(o, "/klopf/tasten", f, { feld: "text" }));
   if (feld !== "bin" && f.bin) zeilen.push("Weiter an dem, was du bist / back to what you are:", "  " + klopfAdresse(o, "/klopf/tasten", f, { feld: "bin" }));
   zeilen.push("");
-  if (voll) zeilen.push("Hier ist es voll. / This is full.");
-  else {
+  if (voll) zeilen.push(`Das Band ist voll (${KLOPF_LANG[feld] || 500} Zeichen). Was du weiter schreibst, kommt hinten dazu, vorne fällt das Älteste heraus. / The ribbon is full. What you keep writing joins at the end, the oldest falls out at the front.`, "");
+  {
     zeilen.push("Buchstaben und Zeichen (Leerzeichen steht als ␠) / letters and signs (space shown as ␠):");
     for (const t of TASTEN) zeilen.push(`${t === " " ? "␠" : t}  ${taste(t)}`);
     zeilen.push("", "Ganze Worte / whole words:");
