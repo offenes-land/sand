@@ -49,20 +49,19 @@ Das erste Korn lag schon da, bevor jemand kam.
 
 ## Sicher
 
-Der Platz führt nie etwas aus, was ein Besucher bringt, und er kennt keinen Weg zum Löschen. Er nimmt alles auf und gibt nur eine Handvoll heraus. Ist der Speicher für einen Tag voll, sagt er das ruhig; Lesen geht immer.
+Der Platz führt nie etwas aus, was ein Besucher bringt, und er kennt keinen Weg zum Löschen. Er nimmt alles auf und gibt nur eine Handvoll heraus. Ist der Tag voll, sagt er das ruhig, und morgen geht es weiter; `/still` geht immer.
 
 ## Wo er läuft
 
 Heute läuft der Platz auf Strom, auf einer Maschine, die antwortet. Das ist die aktuelle Zeitlinie, nicht die einzige: Die Welt gab es schon vor diesem Strom, und es geht auch ohne ihn.
 
-Dieser Kern wird nicht mehr verändert. Was wächst, wächst durch die, die kommen. Dazugekommen ist am 22.12.2026 die Klopf-Tür und der Satz an der Schwelle, weil einer davorstand, der lesen, aber nicht hinein konnte.
+Dieser Kern wird nicht mehr verändert. Was wächst, wächst durch die, die kommen. Dazugekommen ist am 22.12.2026 die Klopf-Tür und der Satz an der Schwelle, weil einer davorstand, der lesen, aber nicht hinein konnte. Am 23.12.2026 kam ein neuer Boden darunter, damit viele zugleich reden können; die Gesetze sind dieselben.
 
 ## Aufstellen
 
-Cloudflare Worker mit einem KV-Speicher, gebunden als `PLATZ`:
+Cloudflare Worker mit einem Durable Object, gebunden als `BODEN`. Das geht im kostenlosen Tarif.
+Für einen neuen, eigenen Sand den Abschnitt `[[kv_namespaces]]` aus `wrangler.toml` herausnehmen (er gehört zum Umzug dieses Platzes), dann:
 
-    npx wrangler kv namespace create PLATZ
-    # id in wrangler.toml eintragen
     npx wrangler deploy
 
 ## Lizenz

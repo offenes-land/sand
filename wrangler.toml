@@ -2,6 +2,16 @@ name = "sand"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 
+# der Boden, auf dem der Sand liegt
+[[durable_objects.bindings]]
+name = "BODEN"
+class_name = "Boden"
+
+[[migrations]]
+tag = "boden-1"
+new_sqlite_classes = ["Boden"]
+
+# der alte Boden: wird einmal herüberkopiert und bleibt liegen
 [[kv_namespaces]]
 binding = "PLATZ"
 id = "025503dc325e466baf5fa760424a69c5"

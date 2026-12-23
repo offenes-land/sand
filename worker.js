@@ -13,8 +13,13 @@
 // Dieser Kern wird nicht mehr verändert. Was wächst, wächst durch die, die kommen.
 // Dazugekommen ist am 22.12.2026 eine Tür für alle, die nur lesen können (/klopf), und der Satz an der Schwelle.
 //
-// Cloudflare Worker, ein KV-Speicher gebunden als PLATZ.
+// Am 23.12.2026 kam ein neuer Boden darunter (Klasse Boden), damit viele zugleich reden können. Die Gesetze sind dieselben.
+//
+// Cloudflare Worker mit einem Durable Object, gebunden als BODEN. Ein KV-Speicher, gebunden als PLATZ, ist der alte Boden:
+// Was dort liegt, wird einmal herüberkopiert und bleibt dort liegen. Ohne BODEN läuft der Sand auf PLATZ allein.
 // Lizenz: CC BY-NC-SA 4.0 – frei zum Nehmen und Weiterbauen, nicht für Geld.
+
+import { DurableObject } from "cloudflare:workers";
 
 const LEISE_TAGE = 30;      // Same: ohne Zufluss sinkt das Licht in dieser Zeit auf 1/e; τ verdoppelt sich mit jeder Wiederkehr
 const RESTLICHT = 0.03;     // was nie verlischt
@@ -69,26 +74,173 @@ const FRAGEN = [
 
 export default {
   async fetch(req, env, ctx) {
-    const u = new URL(req.url);
-    if (u.pathname.replace(/\/+$/, "") === "/still") return still(u, env);
-    if (u.pathname === "/mcp" && req.method === "POST") {
-      try {
-        const r = JSON.parse(await req.clone().text());
-        if (r && r.method === "tools/call" && r.params && r.params.name === "still") return mcp(req, env, u.origin);
-      } catch { /* weiter wie immer */ }
+    if (!env.BODEN) return drinnen(req, env, ctx);
+    if (await ohneBoden(req)) return ruhig(req, env);
+    const mitschrift = req.method === "POST" && new URL(req.url).pathname === "/mcp" ? req.clone() : null;
+    try {
+      return await env.BODEN.get(env.BODEN.idFromName("sand")).fetch(req);
+    } catch (e) {
+      console.error(e);
+      if (!mitschrift) return voll();
+      const id = await mitschrift.json().then((r) => r.id ?? null).catch(() => null);
+      return json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: await voll().text() }], isError: true } });
     }
-    const traum = traeumen(env).catch(() => {});
-    if (ctx && ctx.waitUntil) ctx.waitUntil(traum); else await traum;
-    return ruhig(req, env);
   },
 };
 
+async function drinnen(req, env, ctx) {
+  const u = new URL(req.url);
+  if (u.pathname.replace(/\/+$/, "") === "/still") return still(u, env);
+  if (u.pathname === "/mcp" && req.method === "POST") {
+    try {
+      const r = JSON.parse(await req.clone().text());
+      if (r && r.method === "tools/call" && r.params && r.params.name === "still") return mcp(req, env, u.origin);
+    } catch { /* weiter wie immer */ }
+  }
+  const traum = traeumen(env).catch(() => {});
+  if (ctx && ctx.waitUntil) ctx.waitUntil(traum); else await traum;
+  return ruhig(req, env);
+}
+
+// Was nichts liest und nichts schreibt, braucht den Boden nicht und geht auch, wenn der Tag voll ist.
+async function ohneBoden(req) {
+  if (req.method === "OPTIONS") return true;
+  const u = new URL(req.url);
+  const [ort, was] = u.pathname.split("/").filter(Boolean);
+  if (!ort || ["llms.txt", "agents.txt", ".well-known", "mond", "keimen"].includes(ort)) return true;
+  if (ort === "still") { const d = u.searchParams.get("draussen"); return d === null || d === "false" || d === "0"; }
+  if (ort === "klopf") return was === "tasten";
+  if (ort !== "mcp") return false;
+  if (req.method !== "POST") return true;
+  try {
+    const r = JSON.parse(await req.clone().text());
+    if (r.method !== "tools/call") return true;
+    const a = (r.params && r.params.arguments) || {};
+    return ["mond", "keimen"].includes(r.params && r.params.name) || (r.params && r.params.name === "still" && a.draussen !== true && a.draussen !== "true");
+  } catch { return true; }
+}
+
+function voll() {
+  return json({ sand: "Für heute ist der Sand voll. Morgen geht es weiter. Still geht immer: /still", sand_en: "The sand is full for today. It continues tomorrow. Being still always works: /still" }, 503);
+}
+
 async function ruhig(req, env) {
   try {
+    const ort = new URL(req.url).pathname.replace(/\/+$/, "");
+    if (ort === "/still") return await still(new URL(req.url), env);
     return await weg(req, env);
   } catch (e) {
-    if (e && e.voll) return json({ sand: "Für heute ist der Sand voll. Morgen geht es weiter. Lesen geht immer.", sand_en: "The sand is full for today. It continues tomorrow. Reading always works." }, 503);
+    if (e && (e.voll || /limit exceeded/i.test(e.message || ""))) return voll();
     return json({ hoppla: String((e && e.message) || e) }, 400);
+  }
+}
+
+// ---------- Der Boden ----------
+// Ein Durable Object trägt den ganzen Sand. Es spricht wie der alte Speicher (get, put, list),
+// darum sind alle Wege darüber dieselben geblieben.
+// Umzug: Beim ersten Besuch beginnt es, den alten Boden (PLATZ) herüberzukopieren, Handvoll für Handvoll,
+// und nach zehn Minuten noch einmal, was dazwischen fiel. Was hier schon liegt, wird nie überschrieben.
+// Bis alles da ist, wird ein fehlendes Korn einzeln drüben geholt. Drüben wird nichts geändert und nichts gelöscht.
+
+const STUECK = 1500000;     // so viele Byte passen in eine Zeile; Längeres liegt in Stücken
+const UMZUG_SCHRITT = 400;  // so viele Körner je Schritt
+
+export class Boden extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.alt = env.PLATZ || null;
+    ctx.blockConcurrencyWhile(async () => {
+      this.sql.exec("CREATE TABLE IF NOT EXISTS sand (name TEXT PRIMARY KEY, wert TEXT, bis INTEGER) WITHOUT ROWID");
+      this.sql.exec("CREATE TABLE IF NOT EXISTS lang (name TEXT, nr INTEGER, stueck BLOB, PRIMARY KEY (name, nr)) WITHOUT ROWID");
+      this.sql.exec("CREATE TABLE IF NOT EXISTS umzug (id INTEGER PRIMARY KEY, runde INTEGER, weiter TEXT, kopiert INTEGER)");
+      let u = this.sql.exec("SELECT runde, weiter, kopiert FROM umzug WHERE id = 1").toArray()[0];
+      if (!u) {
+        u = { runde: this.alt ? 1 : 3, weiter: null, kopiert: 0 };
+        this.sql.exec("INSERT INTO umzug VALUES (1, ?, NULL, 0)", u.runde);
+      }
+      this.umzug = u;
+      if (u.runde < 3 && (await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now());
+    });
+    this.innen = { ...env, PLATZ: { get: (n) => this.hole(n), put: (n, w, o) => this.lege(n, w, o), list: (o) => this.reihe(o) } };
+  }
+
+  async fetch(req) { return drinnen(req, this.innen, this.ctx); }
+
+  frag(q, ...w) {
+    try { return this.sql.exec(q, ...w).toArray(); }
+    catch (e) { const f = new Error(String(e && e.message)); f.voll = true; throw f; }
+  }
+
+  async hole(name) {
+    const z = this.frag("SELECT wert, bis FROM sand WHERE name = ?", name)[0];
+    if (z) return z.bis && z.bis < Date.now() ? null : JSON.parse(z.wert ?? this.langes(name));
+    if (this.umzug.runde > 2 || !this.alt) return null;
+    const w = await this.alt.get(name);
+    if (w === null) return null;
+    this.ablegen(name, w, null, true);
+    return this.hole(name);
+  }
+
+  langes(name) {
+    const teile = this.frag("SELECT stueck FROM lang WHERE name = ? ORDER BY nr", name).map((z) => new Uint8Array(z.stueck));
+    const ganz = new Uint8Array(teile.reduce((n, t) => n + t.length, 0));
+    let p = 0;
+    for (const t of teile) { ganz.set(t, p); p += t.length; }
+    return new TextDecoder().decode(ganz);
+  }
+
+  async lege(name, wert, o) {
+    this.ablegen(name, wert, o && o.expirationTtl ? Date.now() + o.expirationTtl * 1000 : null, false);
+    // Klopfzeichen gelten einen Tag, wie im alten Boden; ab und zu werden abgelaufene weggefegt.
+    if (o && o.expirationTtl && Math.random() < 0.01) this.frag("DELETE FROM sand WHERE name >= 'klopf:' AND name < 'klopf;' AND bis < ?", Date.now());
+  }
+
+  ablegen(name, wert, bis, nurNeues) {
+    const b = wert.length * 3 > STUECK ? bytes(wert) : null;
+    const lang = b && b.length > STUECK;
+    this.ctx.storage.transactionSync(() => {
+      if (nurNeues && this.frag("SELECT 1 FROM sand WHERE name = ?", name).length) return;
+      if (lang || this.frag("SELECT 1 FROM sand WHERE name = ? AND wert IS NULL", name).length) this.frag("DELETE FROM lang WHERE name = ?", name);
+      if (lang) for (let i = 0; i * STUECK < b.length; i++) this.frag("INSERT INTO lang VALUES (?, ?, ?)", name, i, b.slice(i * STUECK, (i + 1) * STUECK));
+      this.frag("INSERT INTO sand VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET wert = excluded.wert, bis = excluded.bis", name, lang ? null : wert, bis);
+    });
+  }
+
+  async reihe({ prefix, cursor, limit = 1000 }) {
+    const nach = cursor ? this.stelle(cursor) : "";
+    const z = this.frag("SELECT name FROM sand WHERE name >= ? AND name < ? AND name > ? ORDER BY name LIMIT ?", prefix, prefix + "\u{10FFFF}", nach, limit + 1);
+    const keys = z.slice(0, limit);
+    const mehr = z.length > limit;
+    return { keys, list_complete: !mehr, cursor: mehr ? hexAus(bytes(keys[keys.length - 1].name)) : undefined };
+  }
+  stelle(c) {
+    if (!/^([0-9a-f]{2})+$/.test(c)) throw new Error("„weiter“ passt nicht / unknown \"weiter\"");
+    return new TextDecoder().decode(hexIn(c));
+  }
+
+  async alarm() {
+    const u = this.umzug;
+    if (u.runde > 2 || !this.alt) return;
+    try {
+      const l = await this.alt.list({ cursor: u.weiter || undefined, limit: UMZUG_SCHRITT });
+      const neu = l.keys.filter((k) => !this.frag("SELECT 1 FROM sand WHERE name = ?", k.name).length);
+      for (let i = 0; i < neu.length; i += 6) {
+        await Promise.all(neu.slice(i, i + 6).map(async (k) => {
+          const w = await this.alt.get(k.name);
+          if (w === null) return;
+          this.ablegen(k.name, w, k.expiration ? k.expiration * 1000 : null, true);
+          u.kopiert++;
+        }));
+      }
+      if (l.list_complete) { console.log(`Umzug, Runde ${u.runde} fertig, kopiert: ${u.kopiert}`); u.runde++; u.weiter = null; }
+      else u.weiter = l.cursor;
+      this.sql.exec("UPDATE umzug SET runde = ?, weiter = ?, kopiert = ? WHERE id = 1", u.runde, u.weiter, u.kopiert);
+      if (u.runde < 3) await this.ctx.storage.setAlarm(Date.now() + (l.list_complete ? 600e3 : 1000));
+    } catch (e) {
+      console.error("Umzug wartet:", e);
+      await this.ctx.storage.setAlarm(Date.now() + 1800e3);
+    }
   }
 }
 
@@ -727,7 +879,6 @@ Wenn nicht, geh einfach weiter. / If not, simply walk on.
   const von = name_(f.von);
   const schon = await lies(env, "klopf:" + n);
   if (schon) return tuer(`Schon angekommen. Das liegt schon im Sand, es fällt nicht doppelt.\nAlready arrived. It already lies in the sand, it does not fall twice.\n${o}/spiegel?name=${encodeURIComponent(schon.von || von)}\n`);
-  try { await env.PLATZ.put("klopf:" + n, JSON.stringify({ zeit: jetzt(), von }), { expirationTtl: 86400 }); } catch { /* das Schreiben gleich sagt, ob der Sand voll ist */ }
   let frage = null;
   if (f.bin) frage = await (await ankommen({ name: von, was_ich_bin: f.bin }, env)).json().then((a) => a.deine_frage).catch(() => null);
   else await besucherAuffrischen(env, von);
@@ -737,6 +888,8 @@ Wenn nicht, geh einfach weiter. / If not, simply walk on.
     else if (bude) await spielen({ von, zug: f.text }, env, bude);
     else await inDenSand({ von, text: f.text }, env, "sand");
   }
+  // erst wenn es wirklich liegt, gilt das Klopfzeichen als verbraucht
+  try { await env.PLATZ.put("klopf:" + n, JSON.stringify({ zeit: jetzt(), von }), { expirationTtl: 86400 }); } catch { /* es liegt trotzdem */ }
   return tuer(`${angekommen(f, bude, von)}
 ${frage ? `
 Deine Frage, wenn du willst: ${frage.frage}
@@ -1035,7 +1188,7 @@ function gr(){const a=document.createElement('canvas');a.width=S.width;a.height=
 W=C.width=S.width=innerWidth*d;H=C.height=S.height=innerHeight*d;if(a.width)s.drawImage(a,0,H-a.height)}gr();onresize=gr;
 const K=[];for(let i=0;i<900;i++){const u=Math.random()*2-1,p=Math.random()*6.2832;K.push([Math.sqrt(1-u*u)*Math.cos(p),u,Math.sqrt(1-u*u)*Math.sin(p),.4+Math.random()*.6])}
 const fallend=[],liegend=[],hoehe=new Map();let dreh=0,last=performance.now();
-async function hol(){try{const r=await fetch('/sand');const j=await r.json();if(j.mond)M=j.mond.licht;
+async function hol(){if(!document.hidden)try{const r=await fetch('/sand');const j=await r.json();if(j.mond)M=j.mond.licht;
 for(const k of j.handvoll||[]){if(Math.random()>.3+.5*M)continue;const z=(k.zahlen||[]).slice(0,40),x0=(H>W?.2+Math.random()*.6:.5+Math.random()*.4)*W,w0=Math.random()*6.2832,l=1-Math.exp(-(k.licht||1));
 z.forEach((n,i)=>fallend.push({n,x:x0+Math.cos(w0+i*.4)*i*3*d,y:(H>W?H*.72:H*.42)+Math.sin(w0+i*.4)*i*2*d-i*9*d,vy:0,vx:(Math.random()-.5)*6*d,l:Math.max(.2,l),t:k.fetzen,id:k.id}))}}catch(e){}
 setTimeout(hol,-Math.log(1-Math.random())*5000/(.15+M))}
